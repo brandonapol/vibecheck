@@ -140,8 +140,6 @@ async function main() {
     process.exit(0)
   }
 
-  const headConfig = await loadConfig()
-
   if (parsed.command === 'audit') {
     let range: string
     try {
@@ -150,13 +148,15 @@ async function main() {
       console.error((err as Error).message)
       process.exit(1)
     }
-    const hits = findAuditHits(await loadAuditCommits(process.cwd(), range), headConfig)
+    const config = await loadConfig()
+    const hits = findAuditHits(await loadAuditCommits(process.cwd(), range), config)
     console.log(formatAudit(hits))
     process.exit(hits.length === 0 ? 0 : 1)
   }
 
   if (parsed.flags.hook) {
-    const result = await runInstalledHook(headConfig)
+    const config = await loadConfig()
+    const result = await runInstalledHook(config)
     if (result.message) console.log(result.message)
     process.exit(result.exitCode)
   }
@@ -169,7 +169,13 @@ async function main() {
       process.exit(1)
     }
 
-    const resolved = await resolveCheckConfig({ head: headConfig, env: process.env, baseRef: parsed.flags.base })
+    let resolved: Awaited<ReturnType<typeof resolveCheckConfig>>
+    try {
+      resolved = await resolveCheckConfig({ env: process.env, baseRef: parsed.flags.base, cwd: process.cwd() })
+    } catch (err) {
+      console.error((err as Error).message)
+      process.exit(1)
+    }
     const config = resolved.config
     const compareRef = resolved.baseRef ?? config.protectedBranch
     let mutationScore = 100
