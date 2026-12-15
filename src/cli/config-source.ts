@@ -1,10 +1,10 @@
 import { execa } from 'execa'
 import { randomUUID } from 'node:crypto'
 import { rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
 import { detectConfigWeakening, type ConfigWeakeningViolation } from '../analyzers/config-diff.js'
-import { configSchema, defaultConfig, type Config } from '../config/schema.js'
+import { importTsConfigFile } from '../config/loader.js'
+import { defaultConfig, type Config } from '../config/schema.js'
 
 const CONFIG_FILENAME = 'vibecheck.config.ts'
 
@@ -31,11 +31,10 @@ export async function readConfigAtRef(ref: string, git: Git = runGit): Promise<s
 /** Evaluates config source that only exists in git. It is written next to the
  *  real config so its imports (`vibecheck-tdd`) resolve the same way. */
 export async function evaluateConfigSource(source: string, dir: string): Promise<Config> {
-  const path = join(dir, `.vibecheck-base-${randomUUID()}.config.ts`)
+  const path = resolve(dir, `.vibecheck-base-${randomUUID()}.config.ts`)
   writeFileSync(path, source)
   try {
-    const mod = await import(pathToFileURL(path).href)
-    return configSchema.parse(mod.default ?? mod)
+    return await importTsConfigFile(path)
   } finally {
     rmSync(path, { force: true })
   }
