@@ -13,10 +13,11 @@ function configExport(mod: unknown): unknown {
   return mod
 }
 
-/** Load a TypeScript config under plain Node. Native `import()` of `.ts` only works inside vitest. */
-async function importConfig(configPath: string): Promise<unknown> {
-  const jiti = createJiti(import.meta.url)
-  return jiti.import(configPath, { default: true })
+/** Load and validate a TypeScript config file under plain Node via `jiti`. */
+export async function importTsConfigFile(configPath: string): Promise<Config> {
+  const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false })
+  const loaded = await jiti.import(resolve(configPath), { default: true })
+  return configSchema.parse(configExport(loaded))
 }
 
 export async function loadConfig(
@@ -30,6 +31,9 @@ export async function loadConfig(
     return defaultConfig
   }
 
-  const loaded = readConfig ? await readConfig(configPath) : await importConfig(configPath)
-  return configSchema.parse(configExport(loaded))
+  if (readConfig) {
+    return configSchema.parse(configExport(await readConfig(configPath)))
+  }
+
+  return importTsConfigFile(configPath)
 }
