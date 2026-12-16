@@ -591,3 +591,204 @@ export function extractSetup(source: string): SetupStatement[] {
   collectSetup(parseProgram(source).body as Node[], source, setup)
   return setup
 }
+
+type ParsedExpectCall = {
+  matcher: string
+  modifiers: string[]
+  expectArgs: Node[]
+  matcherArgs: Node[]
+}
+
+function parseExpectCall(source: string): ParsedExpectCall | null {
+  if (!source.trim()) return null
+  let program: Node
+  try {
+    program = parseProgram(source)
+  } catch {
+    return null
+  }
+  const body = program.body as Node[] | undefined
+  if (!Array.isArray(body) || body.length !== 1) return null
+  const stmt = body[0]
+  if (stmt.type !== 'ExpressionStatement' || !isNode(stmt.expression)) return null
+  let expr = stmt.expression as Node
+  if (expr.type === 'AwaitExpression' && isNode(expr.argument)) expr = expr.argument as Node
+  if (expr.type !== 'CallExpression') return null
+
+  const chain = collectExpectChain(expr, source)
+  if (!chain) return null
+  return {
+    matcher: chain.assertion.matcher,
+    modifiers: chain.assertion.modifiers,
+    expectArgs: chain.innerArgs,
+    matcherArgs: expr.arguments as Node[],
+  }
+}
+
+function numericLiteral(node: Node | undefined): number | null {
+  if (!node) return null
+  if (node.type === 'NumericLiteral' && typeof node.value === 'number' && Number.isFinite(node.value)) {
+    return node.value
+  }
+  if (
+    node.type === 'UnaryExpression' &&
+    (node.operator === '-' || node.operator === '+') &&
+    isNode(node.argument)
+  ) {
+    const inner = numericLiteral(node.argument as Node)
+    if (inner === null) return null
+    return node.operator === '-' ? -inner : inner
+  }
+  return null
+}
+
+function staticPropertyName(prop: Node): string | null {
+  if (prop.type !== 'ObjectProperty' || prop.computed) return null
+  const key = prop.key as Node
+  if (key.type === 'Identifier') return key.name as string
+  if (key.type === 'StringLiteral') return key.value as string
+  return null
+}
+
+function isStructuralSuperset(beforeNode: Node, afterNode: Node): { ok: boolean; stricter: boolean } {
+  if (fingerprint(beforeNode) === fingerprint(afterNode)) {
+    return { ok: true, stricter: false }
+  }
+
+  if (beforeNode.type === 'ObjectExpression' && afterNode.type === 'ObjectExpression') {
+    const beforeProps = beforeNode.properties as Node[]
+    const afterProps = afterNode.properties as Node[]
+    const beforeMap = new Map<string, Node>()
+    const afterMap = new Map<string, Node>()
+
+    for (const p of beforeProps) {
+      const name = staticPropertyName(p)
+      if (name === null || beforeMap.has(name) || !isNode(p.value)) return { ok: false, stricter: false }
+      beforeMap.set(name, p.value as Node)
+    }
+    for (const p of afterProps) {
+      const name = staticPropertyName(p)
+      if (name === null || afterMap.has(name) || !isNode(p.value)) return { ok: false, stricter: false }
+      afterMap.set(name, p.value as Node)
+    }
+
+    let stricter = afterMap.size > beforeMap.size
+    for (const [key, bVal] of beforeMap) {
+      const aVal = afterMap.get(key)
+      if (!aVal) return { ok: false, stricter: false }
+      const nested = isStructuralSuperset(bVal, aVal)
+      if (!nested.ok) return { ok: false, stricter: false }
+      if (nested.stricter) stricter = true
+    }
+    return { ok: true, stricter }
+  }
+
+  if (beforeNode.type === 'ArrayExpression' && afterNode.type === 'ArrayExpression') {
+    const bEls = beforeNode.elements as Array<Node | null>
+    const aEls = afterNode.elements as Array<Node | null>
+    if (bEls.length !== aEls.length) return { ok: false, stricter: false }
+    let stricter = false
+    for (let i = 0; i < bEls.length; i++) {
+      const bEl = bEls[i]
+      const aEl = aEls[i]
+      if (!bEl || !aEl || bEl.type === 'SpreadElement' || aEl.type === 'SpreadElement') {
+        return { ok: false, stricter: false }
+      }
+      const nested = isStructuralSuperset(bEl, aEl)
+      if (!nested.ok) return { ok: false, stricter: false }
+      if (nested.stricter) stricter = true
+    }
+    return { ok: true, stricter }
+  }
+
+  return { ok: false, stricter: false }
+}
+
+const OBJECT_MATCHERS = new Set(['toEqual', 'toStrictEqual', 'toMatchObject'])
+const SUBSTRING_MATCHERS = new Set(['toContain', 'toThrow', 'toThrowError', 'toMatch'])
+
+/**
+ * True when `after` checks the exact same `expect(...)` receiver with identical
+ * positive polarity and strictly tightens its constraint over `before`.
+ */
+export function isAssertionStrengthened(before: ExtractedAssertion, after: ExtractedAssertion): boolean {
+  if (before.modifiers.includes('not') || after.modifiers.includes('not')) return false
+  if (before.modifiers.join(',') !== after.modifiers.join(',')) return false
+
+  const b = parseExpectCall(before.source)
+  const a = parseExpectCall(after.source)
+  if (!b || !a) return false
+  if (b.modifiers.includes('not') || a.modifiers.includes('not')) return false
+  if (b.modifiers.join(',') !== a.modifiers.join(',')) return false
+  if (b.expectArgs.length !== 1 || a.expectArgs.length !== 1) return false
+  if (fingerprint(b.expectArgs[0]) !== fingerprint(a.expectArgs[0])) return false
+
+  const m1 = b.matcher
+  const m2 = a.matcher
+
+  const validObjectPair =
+    (OBJECT_MATCHERS.has(m1) && m1 === m2) ||
+    (m1 === 'toMatchObject' && (m2 === 'toEqual' || m2 === 'toStrictEqual')) ||
+    (m1 === 'toEqual' && m2 === 'toStrictEqual')
+  if (validObjectPair && b.matcherArgs.length === 1 && a.matcherArgs.length === 1) {
+    const res = isStructuralSuperset(b.matcherArgs[0], a.matcherArgs[0])
+    return res.ok && (res.stricter || m1 !== m2)
+  }
+
+  if (b.matcherArgs.length === 1 && a.matcherArgs.length === 1) {
+    const n1 = numericLiteral(b.matcherArgs[0])
+    const n2 = numericLiteral(a.matcherArgs[0])
+    if (n1 !== null && n2 !== null) {
+      if (m1 === 'toBeLessThan' && m2 === 'toBeLessThan') return n2 < n1
+      if (m1 === 'toBeLessThanOrEqual' && m2 === 'toBeLessThanOrEqual') return n2 < n1
+      if (m1 === 'toBeLessThanOrEqual' && m2 === 'toBeLessThan') return n2 <= n1
+      if (m1 === 'toBeGreaterThan' && m2 === 'toBeGreaterThan') return n2 > n1
+      if (m1 === 'toBeGreaterThanOrEqual' && m2 === 'toBeGreaterThanOrEqual') return n2 > n1
+      if (m1 === 'toBeGreaterThanOrEqual' && m2 === 'toBeGreaterThan') return n2 >= n1
+    }
+  }
+
+  if (m1 === 'toBeCloseTo' && m2 === 'toBeCloseTo' && b.matcherArgs.length >= 1 && a.matcherArgs.length >= 1) {
+    const t1 = numericLiteral(b.matcherArgs[0])
+    const t2 = numericLiteral(a.matcherArgs[0])
+    const p1 = b.matcherArgs[1] !== undefined ? numericLiteral(b.matcherArgs[1]) : 2
+    const p2 = a.matcherArgs[1] !== undefined ? numericLiteral(a.matcherArgs[1]) : 2
+    if (t1 !== null && t2 !== null && p1 !== null && p2 !== null && Object.is(t1, t2)) {
+      return p2 > p1
+    }
+  }
+
+  const validSubstringPair =
+    (SUBSTRING_MATCHERS.has(m1) && m1 === m2) || (m1 === 'toThrow' && m2 === 'toThrowError')
+  if (validSubstringPair) {
+    if (
+      (m1 === 'toThrow' || m1 === 'toThrowError') &&
+      b.matcherArgs.length === 0 &&
+      a.matcherArgs.length === 1 &&
+      (a.matcherArgs[0].type === 'StringLiteral' || a.matcherArgs[0].type === 'RegExpLiteral')
+    ) {
+      return true
+    }
+    if (b.matcherArgs.length === 1 && a.matcherArgs.length === 1) {
+      const bArg = b.matcherArgs[0]
+      const aArg = a.matcherArgs[0]
+      if (bArg.type === 'StringLiteral' && aArg.type === 'StringLiteral') {
+        const s1 = bArg.value as string
+        const s2 = aArg.value as string
+        return s1.length > 0 && s2.length > s1.length && s2.includes(s1)
+      }
+      if (bArg.type === 'RegExpLiteral' && aArg.type === 'RegExpLiteral') {
+        const p1 = bArg.pattern as string
+        const p2 = aArg.pattern as string
+        const f1 = bArg.flags as string
+        const f2 = aArg.flags as string
+        if (f1 === f2 && !p1.includes('|') && !p2.includes('|') && p1.length > 0 && p2.length > p1.length) {
+          return p2.includes(p1)
+        }
+      }
+    }
+  }
+
+  return false
+}
+

@@ -2,6 +2,7 @@
 
 import { assertThreshold, parseArgs } from '../src/cli/commands.js'
 import { runCheck } from '../src/cli/runner.js'
+import { resolveSemanticApproval } from '../src/cli/semantic-approval.js'
 import { scaffoldProject } from '../src/cli/init.js'
 import { loadConfig } from '../src/config/loader.js'
 import { resolveCheckConfig } from '../src/cli/config-source.js'
@@ -288,6 +289,7 @@ async function main() {
       protectedViolations,
       tamperViolations,
       hidden: hiddenReport,
+      semanticApproved: resolveSemanticApproval(config, process.env),
       ran: { mutation: runMutation, semanticDiff: runSemantic, hiddenTests: runHidden },
     })
 

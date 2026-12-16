@@ -10,6 +10,7 @@ export {
   detectWeakeningInDiff,
   detectWeakeningWithAdapter,
   compareExtractions,
+  isAssertionStrengthened,
   ASSERTION_STRENGTH,
 } from './analyzers/semantic-diff.js'
 export type { WeakeningViolation, WeakeningPattern, TestExtraction } from './analyzers/semantic-diff.js'
@@ -26,6 +27,8 @@ export { detectGoldenUpdates, resolveRelatedFile, extraGoldenTestFiles } from '.
 export type { GoldenSide } from './analyzers/golden-diff.js'
 export { formatReport } from './reporters/console.js'
 export { runCheck } from './cli/runner.js'
+export { resolveSemanticApproval } from './cli/semantic-approval.js'
+export type { SemanticApproval } from './cli/semantic-approval.js'
 export { classifyStaged, runPreCommit } from './hooks/pre-commit.js'
 export { commitPhase, tagCommitMessage, applyPhaseTag } from './hooks/commit-msg.js'
 export { checkProtectedTests, isProtectedTestFile } from './analyzers/protected-tests.js'

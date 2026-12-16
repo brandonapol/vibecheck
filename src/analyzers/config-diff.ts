@@ -185,6 +185,15 @@ export function detectConfigWeakening(
     })
   }
 
+  if (after.semanticDiff.approvalLabel !== before.semanticDiff.approvalLabel) {
+    violations.push({
+      field: 'semanticDiff.approvalLabel',
+      before: before.semanticDiff.approvalLabel,
+      after: after.semanticDiff.approvalLabel,
+      detail: `Semantic diff approval label changed from '${before.semanticDiff.approvalLabel}' to '${after.semanticDiff.approvalLabel}'`,
+    })
+  }
+
   detectLanguageWeakening(resolveLanguages(before), resolveLanguages(after), violations)
   detectHiddenWeakening(before, after, violations)
 
