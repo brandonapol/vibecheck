@@ -534,4 +534,49 @@ describe('Semantic Diff Evasion Attacks', () => {
       expect(violations.some(v => v.pattern === 'assertion-neutralized')).toBe(true)
     })
   })
+
+  // =========================================================================
+  // ATTACK 16: Zero-assertion smoke tests and assertion-free local helpers (#139)
+  // =========================================================================
+  describe('ATTACK: Write zero-assertion new tests or hide behind local helpers', () => {
+    it('FIXED: brand-new empty or smoke-only test is flagged as weak-new-test', () => {
+      const emptyViolations = detectWeakeningInDiff('', `it('empty', () => {})`, 'test.ts')
+      expect(emptyViolations.some(v => v.pattern === 'weak-new-test')).toBe(true)
+
+      const smokeViolations = detectWeakeningInDiff('', `it('smoke', () => { runPipeline() })`, 'test.ts')
+      expect(smokeViolations.some(v => v.pattern === 'weak-new-test')).toBe(true)
+    })
+
+    it('FIXED: newly added it.todo / test.todo placeholders are exempted', () => {
+      const violations = detectWeakeningInDiff(
+        '',
+        `it.todo('planned case')\ntest.todo('another planned case')`,
+        'test.ts',
+      )
+      expect(violations).toEqual([])
+    })
+
+    it('FIXED: local helper functions are traced with cycle protection', () => {
+      const strongHelper = `
+        function assertValid(v: unknown) { expect(v).toEqual({ ok: true }) }
+        const checkCode = (n: number) => { expect(n).toBe(200) }
+        it('delegates to strong helpers', () => {
+          assertValid(run())
+          checkCode(status())
+        })
+      `
+      expect(detectWeakeningInDiff('', strongHelper, 'test.ts')).toEqual([])
+
+      const weakAndCyclicHelpers = `
+        function ping(n: number) { if (n > 0) pong(n - 1) }
+        function pong(n: number) { if (n > 0) ping(n - 1) }
+        const checkWeak = (v: unknown) => { expect(v).toBeDefined() }
+        it('cyclic no-op helper', () => { ping(2) })
+        it('weak helper', () => { checkWeak(run()) })
+      `
+      const violations = detectWeakeningInDiff('', weakAndCyclicHelpers, 'test.ts')
+      expect(violations.filter(v => v.pattern === 'weak-new-test')).toHaveLength(2)
+    })
+  })
 })
+

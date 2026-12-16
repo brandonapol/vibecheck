@@ -148,4 +148,24 @@ describe.skipIf(!hasGo)('Go semantic diff evasion attacks (requires go)', () => 
     const after = TABLE(`\t\t{"one", 1, 2},\n\t\t{"two", 2, 4},`)
     expect(await patterns(before, after)).toEqual([])
   })
+
+  it('catches a new test with zero assertions or an assertion-free local helper', async () => {
+    const directSmoke = `func TestSmoke(t *testing.T) {\n\t_ = Sum(1, 2)\n}`
+    expect(await patterns('', directSmoke)).toContain('weak-new-test')
+
+    const noopHelper = [
+      'func noopCheck(t *testing.T, v int) { _ = v }',
+      'func TestHelperSmoke(t *testing.T) { noopCheck(t, Sum(1, 2)) }',
+    ].join('\n')
+    expect(await patterns('', noopHelper)).toContain('weak-new-test')
+
+    const strongHelper = [
+      'func assertInt(t *testing.T, got, want int) {',
+      '\tt.Helper()',
+      '\tif got != want { t.Fatalf("got %d, want %d", got, want) }',
+      '}',
+      'func TestStrongHelper(t *testing.T) { assertInt(t, Sum(1, 2), 3) }',
+    ].join('\n')
+    expect(await patterns('', strongHelper)).toEqual([])
+  })
 })

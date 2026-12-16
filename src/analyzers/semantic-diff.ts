@@ -394,7 +394,17 @@ export function compareExtractions(
     reportSuspicious(test, file, violations)
     reportTautologies(test, file, violations)
 
-    if (test.assertions.length === 0) continue
+    if (test.todo) continue
+    if (test.assertions.length === 0) {
+      if (test.suspicious.length === 0 && !hasChildSubtests(test, after.tests)) {
+        violations.push({
+          file,
+          pattern: 'weak-new-test',
+          detail: `Test "${test.id}": new test makes no assertions`,
+        })
+      }
+      continue
+    }
     if (test.assertions.every(a => a.conditional)) {
       violations.push({
         file,
@@ -413,4 +423,11 @@ export function compareExtractions(
   }
 
   return violations
+}
+
+function hasChildSubtests(test: ExtractedTest, allTests: ExtractedTest[]): boolean {
+  const prefix = `${test.id}/`
+  return allTests.some(
+    other => other !== test && other.describePath.length > test.describePath.length && other.id.startsWith(prefix),
+  )
 }

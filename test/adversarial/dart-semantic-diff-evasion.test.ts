@@ -136,4 +136,9 @@ describe.skipIf(!hasDart)('Dart semantic diff evasion attacks (requires dart)', 
     const after = `${before}\n  test('adds zero', () {\n    expect(sum(1, 0), 1);\n  });`
     expect(await patterns(before, after)).toEqual([])
   })
+
+  it('catches a new test that makes zero assertions', async () => {
+    const after = "  test('smoke', () {\n    sum(1, 2);\n  });"
+    expect(await patterns('', after)).toContain('weak-new-test')
+  })
 }, 180_000)
