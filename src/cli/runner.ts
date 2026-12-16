@@ -5,6 +5,7 @@ import type { ConfigWeakeningViolation } from '../analyzers/config-diff.js'
 import type { ProtectedTestViolation } from '../analyzers/protected-tests.js'
 import type { TamperViolation } from '../analyzers/tamper.js'
 import type { HiddenTestReport } from '../analyzers/hidden-tests.js'
+import type { PropertyTestReport } from '../analyzers/property-tests.js'
 import { calculateScore, type AnalyzerResults, type Weights } from '../core/score.js'
 import { formatReport } from '../reporters/console.js'
 
@@ -20,11 +21,13 @@ export type AnalyzerInputs = {
   tamperViolations?: TamperViolation[]
   /** Holdout suite. Omitted when hidden tests did not run. */
   hidden?: HiddenTestReport
+  /** Property-based test coverage report. Omitted when property tests did not run. */
+  property?: PropertyTestReport
   /** Verifiable CI human approval (PR label or human review) for legitimate test refactors. */
   semanticApproved?: { reason: string }
   /** Which analyzers actually ran. Omitted means ran, so a bare score still counts.
    *  A skipped analyzer must not be reported as a perfect score. */
-  ran?: { mutation?: boolean; semanticDiff?: boolean; hiddenTests?: boolean }
+  ran?: { mutation?: boolean; semanticDiff?: boolean; hiddenTests?: boolean; propertyTests?: boolean }
 }
 
 export type CheckResult = {
@@ -49,6 +52,7 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
   const mutationRan = inputs.ran?.mutation ?? true
   const semanticRan = inputs.ran?.semanticDiff ?? true
   const hiddenRan = inputs.ran?.hiddenTests ?? true
+  const propertyRan = inputs.ran?.propertyTests ?? true
   const semanticViolations = config.semanticDiff.enabled && semanticRan
     ? inputs.semanticViolations.filter(v => enabledPatterns.has(v.pattern))
     : []
@@ -68,8 +72,8 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
       enabled: config.hiddenTests.enabled && hiddenRan,
     },
     propertyTests: {
-      coverage: 0,
-      enabled: false,
+      coverage: inputs.property?.coverage ?? 0,
+      enabled: config.propertyTests.enabled && propertyRan,
     },
   }
 
@@ -115,6 +119,20 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
     }
   }
 
+  if (config.propertyTests.enabled && propertyRan) {
+    const property = inputs.property
+    if (!property) {
+      failures.push('Property-based tests did not produce a coverage report')
+    } else {
+      for (const v of property.violations) {
+        failures.push(`Property tests — ${v.file}: ${v.detail}`)
+      }
+      if (property.coverage < 100 && property.violations.length === 0) {
+        failures.push(`Property test coverage ${round(property.coverage)}% is below 100%`)
+      }
+    }
+  }
+
   for (const v of inputs.protectedViolations ?? []) {
     failures.push(`Protected test — ${v.file}: ${v.detail}`)
   }
@@ -137,12 +155,14 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
     tamperViolations: inputs.tamperViolations,
     hiddenThreshold: config.hiddenTests.enabled ? config.hiddenTests.threshold : undefined,
     hiddenFailures: inputs.hidden?.failures,
+    propertyViolations: inputs.property?.violations,
     pass,
     failures,
     skipped: {
       mutation: config.mutation.enabled && !mutationRan,
       semanticDiff: config.semanticDiff.enabled && !semanticRan,
       hiddenTests: config.hiddenTests.enabled && !hiddenRan,
+      propertyTests: config.propertyTests.enabled && !propertyRan,
     },
   })
 
