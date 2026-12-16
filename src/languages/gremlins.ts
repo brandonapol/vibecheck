@@ -231,9 +231,10 @@ function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next
 }
 
-/** Diff-scoped only in CI. A local run mutates the whole module, because a
- *  diff score is not comparable to the threshold a developer just saw locally. */
-function diffRef(env: NodeJS.ProcessEnv, protectedBranch: string): string | undefined {
+/** Diff-scoped in CI or when an explicit base ref / merge-base is provided. A local run
+ *  without a base ref mutates the whole module. */
+function diffRef(env: NodeJS.ProcessEnv, protectedBranch: string, baseRef?: string): string | undefined {
+  if (baseRef) return baseRef
   if (!env.CI) return undefined
   const base = env.GITHUB_BASE_REF || protectedBranch
   return `origin/${base}`
@@ -292,10 +293,10 @@ async function runOnce(
 export async function runGremlinsMutation(
   options: MutationRunOptions,
   cwd = process.cwd(),
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = options.env ?? process.env,
 ): Promise<CountedMutationReport> {
   const bin = await resolveGremlinsBin(env)
-  const diff = diffRef(env, options.protectedBranch)
+  const diff = diffRef(env, options.protectedBranch, options.baseRef)
   const { packageScoped, paths } = runTargets(options.include)
   const filter: GremlinsFilter = { include: options.include, exclude: options.exclude, packageScoped }
   const reports: CountedMutationReport[] = []

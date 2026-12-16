@@ -14,7 +14,14 @@ import type { ExtractedTest } from '../src/analyzers/test-ast.js'
 import type { MutationReport } from '../src/analyzers/mutation.js'
 import { runMutationForLanguages } from '../src/languages/mutation.js'
 import { languageForFile, resolveLanguages } from '../src/languages/registry.js'
-import { auditTarget, getChangedFiles, getFileAtRef, listWorktreeFilesContaining, readAuditedFile } from '../src/cli/worktree.js'
+import {
+  auditTarget,
+  getChangedFiles,
+  getFileAtRef,
+  listWorktreeFilesContaining,
+  readAuditedFile,
+  resolveMergeBase,
+} from '../src/cli/worktree.js'
 import { runHiddenTests, type HiddenTestReport } from '../src/analyzers/hidden-tests.js'
 import { runInstalledHook } from '../src/hooks/pre-commit.js'
 import { runCommitMsgHook } from '../src/hooks/commit-msg.js'
@@ -181,7 +188,6 @@ async function main() {
       process.exit(1)
     }
     const config = resolved.config
-    const compareRef = resolved.baseRef ?? config.protectedBranch
     let mutationScore = 100
     let mutationReport: MutationReport | undefined = undefined
     const semanticViolations: WeakeningViolation[] = []
@@ -191,6 +197,22 @@ async function main() {
     const runSemantic = parsed.flags.semantic || (!parsed.flags.mutation && config.semanticDiff.enabled)
     const runTamper = !parsed.flags.mutation || parsed.flags.semantic === true
     const runHidden = !parsed.flags.mutation && !parsed.flags.semantic && config.hiddenTests.enabled
+    const { files: protectedFiles, required } = config.protectedTests
+    const checkProtected = !parsed.flags.mutation && protectedFiles.length + required.length > 0
+
+    let compareRef = resolved.mergeBase ?? resolved.baseRef ?? config.protectedBranch
+    if (resolved.mode === 'head' && (runSemantic || checkProtected || runTamper)) {
+      try {
+        compareRef = await resolveMergeBase(config.protectedBranch, 'HEAD')
+      } catch {
+        try {
+          compareRef = await resolveMergeBase(`origin/${config.protectedBranch}`, 'HEAD')
+        } catch {
+          compareRef = config.protectedBranch
+        }
+      }
+    }
+
     let hiddenReport: HiddenTestReport | undefined
 
     if (runHidden) {
@@ -204,7 +226,10 @@ async function main() {
 
     if (runMutation) {
       try {
-        mutationReport = await runMutationForLanguages(config)
+        mutationReport = await runMutationForLanguages(config, {
+          baseRef: resolved.mode === 'base' ? compareRef : undefined,
+          env: process.env,
+        })
         mutationScore = mutationReport.overallScore
       } catch (err) {
         console.error('Mutation analysis failed:', (err as Error).message)
@@ -213,8 +238,6 @@ async function main() {
     }
 
     // Protected tests are diffed even when semantic diff is off or not asked for.
-    const { files: protectedFiles, required } = config.protectedTests
-    const checkProtected = !parsed.flags.mutation && protectedFiles.length + required.length > 0
     const target = auditTarget(process.env)
     const changedFiles = runSemantic || checkProtected || runTamper
       ? await getChangedFiles(compareRef, target === 'HEAD' ? 'HEAD' : undefined, { noRenames: true })

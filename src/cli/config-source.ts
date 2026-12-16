@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { detectConfigWeakening, type ConfigWeakeningViolation } from '../analyzers/config-diff.js'
 import { importTsConfigFile, loadConfig, resolveJitiUrl, sanitizePlainConfigData } from '../config/loader.js'
 import { configSchema, defaultConfig, type Config } from '../config/schema.js'
+import { resolveMergeBase } from './worktree.js'
 
 const CONFIG_FILENAME = 'vibecheck.config.ts'
 
@@ -279,10 +280,12 @@ export async function evaluateConfigSource(source: string, dir: string): Promise
 export type ResolvedCheckConfig = {
   /** 'base' when the config came from the base ref, 'head' when from the working tree. */
   mode: 'base' | 'head'
-  /** The ref the config came from and semantic diff compares against; null in head mode. */
+  /** The ref the config came from; null in head mode. */
   baseRef: string | null
+  /** Common ancestor commit between baseRef and HEAD used for diffs and config baseline; null in head mode. */
+  mergeBase: string | null
   config: Config
-  /** How the working-tree config weakens the base; always empty in head mode. */
+  /** How the working-tree config weakens the merge-base config; always empty in head mode. */
   configViolations: ConfigWeakeningViolation[]
 }
 
@@ -302,7 +305,7 @@ export type ResolveCheckConfigOptions = {
 
 /** In CI, or when a base ref is given, the base branch's config is resolved first as
  *  the source of truth and the branch's own config is evaluated in isolation only for
- *  weakening detection. */
+ *  weakening detection against the branch's merge-base baseline. */
 export async function resolveCheckConfig({
   head,
   env,
@@ -315,7 +318,7 @@ export async function resolveCheckConfig({
   const dir = cwd ?? process.cwd()
   if (!baseRef && !env.CI) {
     const headConfig = head ?? (await loadConfig(dir))
-    return { mode: 'head', baseRef: null, config: headConfig, configViolations: [] }
+    return { mode: 'head', baseRef: null, mergeBase: null, config: headConfig, configViolations: [] }
   }
   const fallbackBranch = head
     ? head.protectedBranch
@@ -325,8 +328,24 @@ export async function resolveCheckConfig({
   const evalBase = evaluate ?? (source => evaluateConfigSource(source, dir))
   const evalHead = loadHead ?? (targetDir => evaluateHeadConfigIsolated(targetDir, { env }))
 
-  const source = await readBase(ref)
-  const base = source === null ? defaultConfig : await evalBase(source)
+  const mergeBase = readAtRef ? ref : await resolveMergeBase(ref, 'HEAD', dir)
+  const tipSource = await readBase(ref)
+  const base = tipSource === null ? defaultConfig : await evalBase(tipSource)
+
+  let mergeBaseConfig = base
+  if (mergeBase !== ref) {
+    const mbSource = await readBase(mergeBase)
+    if (mbSource !== tipSource) {
+      mergeBaseConfig = mbSource === null ? defaultConfig : await evalBase(mbSource)
+    }
+  }
+
   const headConfig = head ?? (await evalHead(dir))
-  return { mode: 'base', baseRef: ref, config: base, configViolations: detectConfigWeakening(base, headConfig) }
+  return {
+    mode: 'base',
+    baseRef: ref,
+    mergeBase,
+    config: base,
+    configViolations: detectConfigWeakening(mergeBaseConfig, headConfig),
+  }
 }
