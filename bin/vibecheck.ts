@@ -23,6 +23,7 @@ import {
   resolveMergeBase,
 } from '../src/cli/worktree.js'
 import { runHiddenTests, type HiddenTestReport } from '../src/analyzers/hidden-tests.js'
+import { runPropertyTests, type PropertyTestReport } from '../src/analyzers/property-tests.js'
 import { runInstalledHook } from '../src/hooks/pre-commit.js'
 import { runCommitMsgHook } from '../src/hooks/commit-msg.js'
 import { auditRange, findAuditHits, formatAudit, loadAuditCommits } from '../src/cli/audit.js'
@@ -205,6 +206,7 @@ async function main() {
     const runSemantic = parsed.flags.semantic || (!parsed.flags.mutation && config.semanticDiff.enabled)
     const runTamper = !parsed.flags.mutation || parsed.flags.semantic === true
     const runHidden = !parsed.flags.mutation && !parsed.flags.semantic && config.hiddenTests.enabled
+    const runProperty = !parsed.flags.mutation && !parsed.flags.semantic && config.propertyTests.enabled
     const { files: protectedFiles, required } = config.protectedTests
     const checkProtected = !parsed.flags.mutation && protectedFiles.length + required.length > 0
 
@@ -222,12 +224,22 @@ async function main() {
     }
 
     let hiddenReport: HiddenTestReport | undefined
+    let propertyReport: PropertyTestReport | undefined
 
     if (runHidden) {
       try {
         hiddenReport = await runHiddenTests(config, process.cwd(), process.env)
       } catch (err) {
         console.error('Hidden tests failed:', (err as Error).message)
+        process.exit(1)
+      }
+    }
+
+    if (runProperty) {
+      try {
+        propertyReport = await runPropertyTests(config, process.cwd())
+      } catch (err) {
+        console.error('Property-based test analysis failed:', (err as Error).message)
         process.exit(1)
       }
     }
@@ -320,8 +332,9 @@ async function main() {
       protectedViolations,
       tamperViolations,
       hidden: hiddenReport,
+      property: propertyReport,
       semanticApproved: resolveSemanticApproval(config, process.env),
-      ran: { mutation: runMutation, semanticDiff: runSemantic, hiddenTests: runHidden },
+      ran: { mutation: runMutation, semanticDiff: runSemantic, hiddenTests: runHidden, propertyTests: runProperty },
     })
 
     const annotations = githubAnnotationLines(result.failures, process.env)

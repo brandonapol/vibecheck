@@ -201,12 +201,53 @@ export function detectConfigWeakening(
 
   detectLanguageWeakening(resolveLanguages(before), resolveLanguages(after), violations)
   detectHiddenWeakening(before, after, violations)
+  detectPropertyWeakening(before, after, violations)
 
   return violations
 }
 
 function removed(before: string[], after: string[]): string[] {
   return before.filter(e => !after.includes(e))
+}
+
+function detectPropertyWeakening(before: Config, after: Config, violations: ConfigWeakeningViolation[]): void {
+  const was = before.propertyTests
+  const now = after.propertyTests
+  if (!was.enabled) return
+  if (!now.enabled) {
+    violations.push({
+      field: 'propertyTests.enabled',
+      before: true,
+      after: false,
+      detail: 'Property-based test analyzer was disabled',
+    })
+    return
+  }
+  if (now.framework !== was.framework) {
+    violations.push({
+      field: 'propertyTests.framework',
+      before: was.framework,
+      after: now.framework,
+      detail: `Property-based test framework changed from '${was.framework}' to '${now.framework}'`,
+    })
+  }
+  if (now.minIterations < was.minIterations) {
+    violations.push({
+      field: 'propertyTests.minIterations',
+      before: was.minIterations,
+      after: now.minIterations,
+      detail: `Minimum property-test iterations reduced from ${was.minIterations} to ${now.minIterations}`,
+    })
+  }
+  const droppedRequired = removed(was.requiredFor, now.requiredFor)
+  if (droppedRequired.length > 0) {
+    violations.push({
+      field: 'propertyTests.requiredFor',
+      before: was.requiredFor,
+      after: now.requiredFor,
+      detail: `Property-test requiredFor patterns removed: ${droppedRequired.join(', ')}`,
+    })
+  }
 }
 
 function detectHiddenWeakening(before: Config, after: Config, violations: ConfigWeakeningViolation[]): void {

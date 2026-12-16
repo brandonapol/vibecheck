@@ -4,6 +4,7 @@ import type { WeakeningViolation } from '../analyzers/semantic-diff.js'
 import type { ConfigWeakeningViolation } from '../analyzers/config-diff.js'
 import type { ProtectedTestViolation } from '../analyzers/protected-tests.js'
 import type { TamperViolation } from '../analyzers/tamper.js'
+import type { PropertyTestViolation } from '../analyzers/property-tests.js'
 
 type ReportDetails = {
   mutation?: MutationReport
@@ -13,11 +14,12 @@ type ReportDetails = {
   configViolations?: ConfigWeakeningViolation[]
   protectedViolations?: ProtectedTestViolation[]
   tamperViolations?: TamperViolation[]
+  propertyViolations?: PropertyTestViolation[]
   /** The overall verdict when gates other than the score decide it. */
   pass?: boolean
   failures?: string[]
   /** Enabled in config, but not invoked on this run. */
-  skipped?: { mutation?: boolean; semanticDiff?: boolean; hiddenTests?: boolean }
+  skipped?: { mutation?: boolean; semanticDiff?: boolean; hiddenTests?: boolean; propertyTests?: boolean }
   hiddenThreshold?: number
   hiddenFailures?: string[]
 }
@@ -55,6 +57,8 @@ export function formatReport(
 
   if (score.components.propertyTests !== undefined) {
     lines.push(`  Property Coverage:    ${score.components.propertyTests}%`)
+  } else if (details.skipped?.propertyTests) {
+    lines.push('  Property Coverage:    — (skipped)')
   }
 
   if (details.mutation && details.mutation.survivingMutants.length > 0) {
@@ -94,6 +98,14 @@ export function formatReport(
     lines.push('  Hidden test failures:')
     for (const name of details.hiddenFailures.slice(0, 20)) {
       lines.push(`    ${name}`)
+    }
+  }
+
+  if (details.propertyViolations && details.propertyViolations.length > 0) {
+    lines.push('')
+    lines.push('  Property test violations:')
+    for (const v of details.propertyViolations) {
+      lines.push(`    ${v.file} — ${v.kind}: ${v.detail}`)
     }
   }
 
