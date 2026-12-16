@@ -17,6 +17,8 @@ export type ExtractedTest = {
   describePath: string[]
   id: string
   skipped: boolean
+  /** True when registered via `.todo(...)` placeholder with no test body required yet. */
+  todo?: boolean
   assertions: ExtractedAssertion[]
   suspicious: string[]
   /** Fingerprint of the body and any `.each` table, with assertions removed. */
@@ -196,6 +198,7 @@ function calleeCallArgs(callee: Node): Node[] {
 type Registration = {
   kind: 'test' | 'describe'
   skipped: boolean
+  todo: boolean
 }
 
 function classifyRegistration(callee: Node): Registration | null {
@@ -208,7 +211,8 @@ function classifyRegistration(callee: Node): Registration | null {
   if (!info.modifiers.every(m => CHAIN_MODIFIERS.has(m))) return null
 
   const skipped = info.base.startsWith('x') || info.modifiers.some(m => SKIP_MODIFIERS.has(m))
-  return { kind: isTest ? 'test' : 'describe', skipped }
+  const todo = info.modifiers.includes('todo')
+  return { kind: isTest ? 'test' : 'describe', skipped, todo }
 }
 
 function isLiteralValue(node: Node): boolean {
@@ -307,9 +311,48 @@ function controlFlowChildren(node: Node, conditional: boolean): Array<[Node | nu
   }
 }
 
+function collectScopeHelpers(node: Node, parent: ReadonlyMap<string, Node>): ReadonlyMap<string, Node> {
+  if (node.type !== 'Program' && node.type !== 'BlockStatement') return parent
+  const statements = node.body as Node[] | undefined
+  if (!Array.isArray(statements) || statements.length === 0) return parent
+
+  let next: Map<string, Node> | undefined
+  const record = (name: string, fnBody: Node) => {
+    if (TEST_BASES.has(name) || DESCRIBE_BASES.has(name) || name === 'expect') return
+    if (!next) next = new Map(parent)
+    next.set(name, fnBody)
+  }
+
+  for (const raw of statements) {
+    const stmt =
+      raw.type === 'ExportNamedDeclaration' && isNode(raw.declaration) ? (raw.declaration as Node) : raw
+    if (stmt.type === 'FunctionDeclaration' && isNode(stmt.id) && stmt.id.type === 'Identifier' && isNode(stmt.body)) {
+      record(stmt.id.name as string, stmt.body as Node)
+    } else if (stmt.type === 'VariableDeclaration' && Array.isArray(stmt.declarations)) {
+      for (const decl of stmt.declarations as Node[]) {
+        if (!isNode(decl) || !isNode(decl.id) || decl.id.type !== 'Identifier' || !isNode(decl.init)) continue
+        const init = decl.init as Node
+        if ((init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') && isNode(init.body)) {
+          record(decl.id.name as string, init.body as Node)
+        }
+      }
+    }
+  }
+  return next ?? parent
+}
+
 /** Walk a test body collecting assertion chains rooted at expect()/expect.soft().
  *  Computed member access over an expect chain is recorded as suspicious. */
-function scanBody(node: Node, source: string, out: BodyScan, conditional = false): void {
+function scanBody(
+  node: Node,
+  source: string,
+  out: BodyScan,
+  conditional = false,
+  helpers: ReadonlyMap<string, Node> = new Map(),
+  visitedHelpers: ReadonlySet<string> = new Set(),
+): void {
+  const scopeHelpers = collectScopeHelpers(node, helpers)
+
   if (node.type === 'CallExpression') {
     const callee = node.callee as Node
 
@@ -320,8 +363,10 @@ function scanBody(node: Node, source: string, out: BodyScan, conditional = false
             `dynamic assertion call: ${sliceSource(source, node)}`,
           )
           // Still scan the expect() receiver's arguments, then stop.
-          scanBody(callee.object as Node, source, out, conditional)
-          for (const arg of node.arguments as Node[]) scanBody(arg, source, out, conditional)
+          scanBody(callee.object as Node, source, out, conditional, scopeHelpers, visitedHelpers)
+          for (const arg of node.arguments as Node[]) {
+            scanBody(arg, source, out, conditional, scopeHelpers, visitedHelpers)
+          }
           return
         }
       } else {
@@ -329,10 +374,31 @@ function scanBody(node: Node, source: string, out: BodyScan, conditional = false
         if (chain) {
           out.assertions.push({ ...chain.assertion, conditional })
           // Scan the expect() argument and the matcher arguments for nested chains.
-          for (const arg of chain.innerArgs) scanBody(arg, source, out, conditional)
-          for (const arg of node.arguments as Node[]) scanBody(arg, source, out, conditional)
+          for (const arg of chain.innerArgs) scanBody(arg, source, out, conditional, scopeHelpers, visitedHelpers)
+          for (const arg of node.arguments as Node[]) {
+            scanBody(arg, source, out, conditional, scopeHelpers, visitedHelpers)
+          }
           return
         }
+      }
+    } else if (callee.type === 'Identifier') {
+      const name = callee.name as string
+      const helperBody = scopeHelpers.get(name)
+      if (helperBody) {
+        for (const arg of node.arguments as Node[]) {
+          scanBody(arg, source, out, conditional, scopeHelpers, visitedHelpers)
+        }
+        if (!visitedHelpers.has(name)) {
+          const nextVisited = new Set(visitedHelpers)
+          nextVisited.add(name)
+          const beforeLen = out.assertions.length
+          scanBody(helperBody, source, out, conditional, scopeHelpers, nextVisited)
+          const callKey = fingerprint(node)
+          for (let i = beforeLen; i < out.assertions.length; i++) {
+            out.assertions[i] = { ...out.assertions[i], key: `${callKey}->${out.assertions[i].key}` }
+          }
+        }
+        return
       }
     }
   }
@@ -340,12 +406,12 @@ function scanBody(node: Node, source: string, out: BodyScan, conditional = false
   const branches = controlFlowChildren(node, conditional)
   if (branches) {
     for (const [child, childConditional] of branches) {
-      if (child) scanBody(child, source, out, childConditional)
+      if (child) scanBody(child, source, out, childConditional, scopeHelpers, visitedHelpers)
     }
     return
   }
 
-  for (const child of childNodes(node)) scanBody(child, source, out, conditional)
+  for (const child of childNodes(node)) scanBody(child, source, out, conditional, scopeHelpers, visitedHelpers)
 }
 
 type ChainResult = {
@@ -429,7 +495,10 @@ function walk(
   describePath: string[],
   ancestorSkipped: boolean,
   tests: ExtractedTest[],
+  helpers: ReadonlyMap<string, Node> = new Map(),
 ): void {
+  const scopeHelpers = collectScopeHelpers(node, helpers)
+
   if (node.type === 'CallExpression') {
     const registration = classifyRegistration(node.callee as Node)
     if (registration) {
@@ -441,18 +510,19 @@ function walk(
         const body = args[1]
 
         if (registration.kind === 'describe') {
-          if (body) walk(body, source, [...describePath, name], skipped, tests)
+          if (body) walk(body, source, [...describePath, name], skipped, tests, scopeHelpers)
           return
         }
 
         const scan: BodyScan = { assertions: [], suspicious: [] }
-        if (body) scanBody(body, source, scan)
+        if (body) scanBody(body, source, scan, false, scopeHelpers)
         const table = calleeCallArgs(node.callee as Node)
         tests.push({
           name,
           describePath: [...describePath],
           id: [...describePath, name].join(' > '),
           skipped,
+          ...(registration.todo ? { todo: true } : {}),
           assertions: scan.assertions,
           suspicious: scan.suspicious,
           bodyKey: fingerprint([table, args.slice(1)], stripAssertions),
@@ -463,7 +533,7 @@ function walk(
   }
 
   for (const child of childNodes(node)) {
-    walk(child, source, describePath, ancestorSkipped, tests)
+    walk(child, source, describePath, ancestorSkipped, tests, scopeHelpers)
   }
 }
 

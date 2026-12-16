@@ -84,6 +84,7 @@ func Extract(src []byte) (Result, error) {
 		file:      file,
 		pkgTables: map[string]*ast.CompositeLit{},
 		types:     map[string]ast.Expr{},
+		helpers:   map[string]*ast.FuncDecl{},
 		expanded:  map[*ast.CompositeLit]bool{},
 		tests:     []Test{},
 	}
@@ -107,6 +108,8 @@ type extractor struct {
 	pkgTables map[string]*ast.CompositeLit
 	// Package-level type declarations, to read a named row struct's fields.
 	types map[string]ast.Expr
+	// Same-file non-test helper functions so local wrappers reflect their real assertions.
+	helpers map[string]*ast.FuncDecl
 	// Tables whose rows became tests: compared row by row, so masked elsewhere.
 	expanded map[*ast.CompositeLit]bool
 	tests    []Test
@@ -114,6 +117,14 @@ type extractor struct {
 
 func (x *extractor) indexFile() {
 	for _, decl := range x.file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			if fn.Recv == nil && fn.Body != nil {
+				if _, isTest := testParam(fn); !isTest {
+					x.helpers[fn.Name.Name] = fn
+				}
+			}
+			continue
+		}
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok {
 			continue
@@ -167,6 +178,29 @@ func testingParam(ft *ast.FuncType) (string, bool) {
 	return field.Names[0].Name, true
 }
 
+func anyTestingParam(ft *ast.FuncType) string {
+	if ft == nil || ft.Params == nil {
+		return "_"
+	}
+	for _, field := range ft.Params.List {
+		typ := field.Type
+		if star, ok := typ.(*ast.StarExpr); ok {
+			typ = star.X
+		}
+		sel, ok := typ.(*ast.SelectorExpr)
+		if !ok || !isIdent(sel.X, "testing") {
+			continue
+		}
+		if sel.Sel.Name == "T" || sel.Sel.Name == "TB" || sel.Sel.Name == "B" || sel.Sel.Name == "F" {
+			if len(field.Names) > 0 && field.Names[0].Name != "" {
+				return field.Names[0].Name
+			}
+			return "_"
+		}
+	}
+	return "_"
+}
+
 func (x *extractor) setup() []Setup {
 	setup := []Setup{}
 	for _, decl := range x.file.Decls {
@@ -208,6 +242,8 @@ type scope struct {
 	skipped bool
 	// Local `name := <composite literal>` tables visible in this function.
 	tables map[string]*ast.CompositeLit
+	// Active same-file helper call stack for recursion/cycle protection.
+	visited map[string]bool
 	// Nodes masked out of this test's body key.
 	masked map[ast.Node]string
 }
@@ -238,6 +274,7 @@ func (x *extractor) runScope(
 		tName:   tName,
 		skipped: parentSkipped || (body != nil && x.hasSkip(body, tName)),
 		tables:  map[string]*ast.CompositeLit{},
+		visited: map[string]bool{},
 		masked:  map[ast.Node]string{},
 	}
 	for k, v := range tables {
@@ -440,6 +477,28 @@ func (x *extractor) walkCall(s *scope, stmt *ast.ExprStmt, call *ast.CallExpr, c
 	if a, ok := x.testifyAssertion(s, call, conditional); ok {
 		x.addAssertion(s, stmt, a)
 		return
+	}
+	if ident, ok := call.Fun.(*ast.Ident); ok {
+		if helperFn, isLocal := x.helpers[ident.Name]; isLocal {
+			if s.visited[ident.Name] {
+				return
+			}
+			prevT := s.tName
+			beforeCount := len(x.tests[s.index].Assertions)
+			s.tName = anyTestingParam(helperFn.Type)
+			s.visited[ident.Name] = true
+			x.walkBlock(s, helperFn.Body.List, conditional, false)
+			delete(s.visited, ident.Name)
+			s.tName = prevT
+			if len(x.tests[s.index].Assertions) > beforeCount {
+				callKey := x.fingerprint(call, nil)
+				for i := beforeCount; i < len(x.tests[s.index].Assertions); i++ {
+					x.tests[s.index].Assertions[i].Key = "call:" + callKey + "->" + x.tests[s.index].Assertions[i].Key
+				}
+				s.masked[stmt] = "<assertion>"
+			}
+			return
+		}
 	}
 	if name, ok := x.helperName(s, call); ok {
 		x.addAssertion(s, stmt, Assertion{
