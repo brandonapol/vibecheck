@@ -1,0 +1,14 @@
+{
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "coverageAnalysis": "perTest",
+  "reporters": ["json"],
+  "jsonReporter": {
+    "fileName": ".stryker-output/mutation.json"
+  },
+  "thresholds": {
+    "high": 100,
+    "low": 0,
+    "break": 0
+  }
+}

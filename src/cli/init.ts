@@ -17,6 +17,7 @@ export type InitResult = {
   ciCreated: boolean
   /** True when `.gitlab/vibecheck.yml` was copied. `.gitlab-ci.yml` is never rewritten. */
   gitlabCiCreated: boolean
+  strykerInstalled: boolean
   claudeSnippet: string
   hook: HookInstall
   commitMsgHook: HookInstall
@@ -72,6 +73,7 @@ export async function scaffoldProject(cwd: string): Promise<InitResult> {
     hiddenDirCreated: false,
     ciCreated: false,
     gitlabCiCreated: false,
+    strykerInstalled: packageHasStryker(cwd),
     claudeSnippet: '',
     hook: { path: '.git/hooks/pre-commit', action: 'skipped' },
     commitMsgHook: { path: '.git/hooks/commit-msg', action: 'skipped' },
@@ -145,6 +147,25 @@ export function installClaudeHook(cwd: string): ClaudeHookInstall {
   const text = readFileSync(settings, 'utf-8')
   if (text.includes('vibecheck-protected.sh')) return { action: 'unchanged' }
   return { action: 'snippet' }
+}
+
+export function packageHasStryker(cwd: string): boolean {
+  const pkgPath = join(cwd, 'package.json')
+  if (!existsSync(pkgPath)) return false
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+    }
+    return '@stryker-mutator/core' in {
+      ...pkg.dependencies,
+      ...pkg.devDependencies,
+      ...pkg.optionalDependencies,
+    }
+  } catch {
+    return false
+  }
 }
 
 function packageHasHusky(cwd: string): boolean {

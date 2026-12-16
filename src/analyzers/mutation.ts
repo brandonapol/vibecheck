@@ -1,7 +1,11 @@
 import { execa } from 'execa'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import micromatch from 'micromatch'
+import { defaultConfig } from '../config/schema.js'
+import { matchesPatterns } from '../core/resolver.js'
+import { isSupplementalTest } from '../core/supplemental-tests.js'
 
 export type MutationConfig = {
   enabled: boolean
@@ -215,7 +219,81 @@ export function strykerMutateArg(include: string[], exclude: string[]): string {
   return parts.length > 0 ? parts.join(',') : '!**/*'
 }
 
-export async function runMutationAnalysis(config: MutationConfig, cwd = process.cwd()): Promise<CountedMutationReport> {
+export type RunMutationAnalysisOptions = {
+  baseRef?: string
+  protectedBranch?: string
+  testPatterns?: string[]
+  env?: NodeJS.ProcessEnv
+}
+
+async function changedFilesSince(baseRef: string, cwd: string, toHead: boolean): Promise<string[]> {
+  try {
+    const args = ['diff', '--name-only', '--no-renames', baseRef]
+    if (toHead) args.push('HEAD')
+    const { stdout } = await execa('git', args, { cwd })
+    return stdout.split('\n').filter(Boolean)
+  } catch (err) {
+    const stderr = (err as { stderr?: string }).stderr
+    const detail = (stderr || (err as Error).message || 'git diff failed').trim()
+    throw new Error(
+      `Could not list TypeScript files changed since '${baseRef}'. ` +
+        `Fetch the ref (in CI, checkout with fetch-depth: 0) so a git failure is not an empty diff. ${detail}`,
+    )
+  }
+}
+
+function keepMutatableTsFile(
+  rawFile: string,
+  cwd: string,
+  config: MutationConfig,
+  testPatterns: string[],
+): string | null {
+  const file = rawFile.replaceAll('\\', '/').replace(/^\.\//, '')
+  if (!file) return null
+  if (!existsSync(join(cwd, file))) return null
+  if (/\.d\.[cm]?ts$/i.test(file)) return null
+  if (matchesPatterns(file, testPatterns) || isSupplementalTest(file)) return null
+  if (config.exclude.length > 0 && micromatch.isMatch(file, config.exclude, { dot: true })) return null
+  if (config.include.length === 0) return /\.[cm]?tsx?$/i.test(file) ? file : null
+  return micromatch.isMatch(file, config.include, { dot: true }) ? file : null
+}
+
+export async function runMutationAnalysis(
+  config: MutationConfig,
+  cwd = process.cwd(),
+  options?: RunMutationAnalysisOptions,
+): Promise<CountedMutationReport> {
+  const diffBase =
+    options?.baseRef ??
+    (options?.env?.CI
+      ? `origin/${options.env.GITHUB_BASE_REF || options.protectedBranch || defaultConfig.protectedBranch}`
+      : undefined)
+
+  if (diffBase) {
+    const testPatterns = options?.testPatterns ?? defaultConfig.testPatterns
+    const changed = await changedFilesSince(diffBase, cwd, Boolean(options?.env?.CI))
+    const targets = changed
+      .map(file => keepMutatableTsFile(file, cwd, config, testPatterns))
+      .filter((file): file is string => file !== null)
+
+    if (targets.length === 0) {
+      return {
+        overallScore: 100,
+        fileScores: {},
+        survivingMutants: [],
+        killed: 0,
+        total: 0,
+        diffScoped: true,
+      }
+    }
+
+    const bin = await resolveStrykerBin(cwd)
+    await execa(bin, ['run', '--reporters', 'json', '--mutate', strykerMutateArg(targets, config.exclude)], { cwd })
+    const raw = await readFile(join(cwd, strykerReportPath(cwd)), 'utf-8')
+    const report: StrykerReport = JSON.parse(raw)
+    return { ...extractScores(report), diffScoped: true }
+  }
+
   const bin = await resolveStrykerBin(cwd)
   // `--jsonReporter.fileName` is not a Stryker 10 option. Passing it makes
   // current releases exit before any mutant runs.
