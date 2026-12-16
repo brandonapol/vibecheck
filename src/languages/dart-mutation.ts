@@ -267,19 +267,20 @@ async function changedDartFiles(base: string): Promise<string[]> {
 export async function runMutationTest(
   options: MutationRunOptions,
   cwd = process.cwd(),
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = options.env ?? process.env,
 ): Promise<CountedMutationReport> {
-  const dart = await resolveDart(env)
   const filter: MutationFilter = { include: options.include, exclude: options.exclude }
-  const diffScoped = Boolean(env.CI)
+  const diffScoped = Boolean(env.CI || options.baseRef)
   let files: string[]
   if (diffScoped) {
-    const base = `origin/${env.GITHUB_BASE_REF || options.protectedBranch}`
+    const base = options.baseRef ?? `origin/${env.GITHUB_BASE_REF || options.protectedBranch}`
     files = (await changedDartFiles(base)).filter(file => keepFile(file, filter))
   } else {
     files = listDartFiles(cwd).filter(file => keepFile(file, filter))
   }
   if (files.length === 0) return diffScoped ? { ...EMPTY, diffScoped: true } : { ...EMPTY }
+
+  const dart = await resolveDart(env)
 
   const dir = await mkdtemp(join(tmpdir(), 'vibecheck-mutation-test-'))
   try {

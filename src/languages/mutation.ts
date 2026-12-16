@@ -2,8 +2,16 @@ import { mergeMutationReports, type CountedMutationReport } from '../analyzers/m
 import type { Config } from '../config/schema.js'
 import { resolveLanguages } from './registry.js'
 
+export type RunMutationContext = {
+  baseRef?: string
+  env?: NodeJS.ProcessEnv
+}
+
 /** Runs mutation testing for every enabled language and merges the reports. */
-export async function runMutationForLanguages(config: Config): Promise<CountedMutationReport> {
+export async function runMutationForLanguages(
+  config: Config,
+  context?: RunMutationContext,
+): Promise<CountedMutationReport> {
   const reports: CountedMutationReport[] = []
   for (const language of resolveLanguages(config)) {
     if (!language.enabled || !language.mutation.enabled) continue
@@ -19,6 +27,9 @@ export async function runMutationForLanguages(config: Config): Promise<CountedMu
         exclude: language.mutation.exclude,
         protectedBranch: config.protectedBranch,
         mutation: config.mutation,
+        baseRef: context?.baseRef,
+        testPatterns: language.testPatterns,
+        env: context?.env,
       }),
     )
   }

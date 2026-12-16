@@ -12,6 +12,29 @@ export function auditTarget(env: Record<string, string | undefined>): 'HEAD' | '
   return env.CI ? 'HEAD' : 'worktree'
 }
 
+/** Common ancestor commit between `baseRef` and `targetRef` (`HEAD` by default).
+ *  Fails closed when `baseRef` is missing or shares no common history with `targetRef`. */
+export async function resolveMergeBase(
+  baseRef: string,
+  targetRef = 'HEAD',
+  cwd?: string,
+): Promise<string> {
+  try {
+    const { stdout } = await execa('git', ['merge-base', baseRef, targetRef], cwd ? { cwd } : undefined)
+    const sha = stdout.trim()
+    if (!sha) {
+      throw new Error(`git merge-base returned an empty commit for '${baseRef}' and '${targetRef}'`)
+    }
+    return sha
+  } catch (err) {
+    throw new Error(
+      `Could not resolve git merge-base between '${baseRef}' and '${targetRef}'. ` +
+        `Ensure '${baseRef}' exists and shares history (in CI, checkout with fetch-depth: 0). ` +
+        detail(err),
+    )
+  }
+}
+
 /** Files changed between `baseRef` and the worktree, or `toRef` when given.
  *  A git failure is an error: an empty list would make every protected test look untouched. */
 export async function getChangedFiles(

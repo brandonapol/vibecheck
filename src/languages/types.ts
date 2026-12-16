@@ -7,6 +7,9 @@ export type MutationRunOptions = {
   exclude: string[]
   protectedBranch: string
   mutation: Config['mutation']
+  baseRef?: string
+  testPatterns?: string[]
+  env?: NodeJS.ProcessEnv
 }
 
 /** Everything vibecheck needs to know about one language. Analyzers work on
