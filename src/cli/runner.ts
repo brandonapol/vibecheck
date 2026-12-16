@@ -20,6 +20,8 @@ export type AnalyzerInputs = {
   tamperViolations?: TamperViolation[]
   /** Holdout suite. Omitted when hidden tests did not run. */
   hidden?: HiddenTestReport
+  /** Verifiable CI human approval (PR label or human review) for legitimate test refactors. */
+  semanticApproved?: { reason: string }
   /** Which analyzers actually ran. Omitted means ran, so a bare score still counts.
    *  A skipped analyzer must not be reported as a perfect score. */
   ran?: { mutation?: boolean; semanticDiff?: boolean; hiddenTests?: boolean }
@@ -50,7 +52,7 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
   const semanticViolations = config.semanticDiff.enabled && semanticRan
     ? inputs.semanticViolations.filter(v => enabledPatterns.has(v.pattern))
     : []
-  const weakeningRate = Math.min(semanticViolations.length * VIOLATION_WEIGHT, 1)
+  const weakeningRate = inputs.semanticApproved ? 0 : Math.min(semanticViolations.length * VIOLATION_WEIGHT, 1)
 
   const results: AnalyzerResults = {
     mutation: {
@@ -93,7 +95,12 @@ export async function runCheck(config: Config, inputs: AnalyzerInputs): Promise<
     }
   }
 
-  if (config.semanticDiff.enforcement === 'block' && semanticRan && semanticViolations.length > 0) {
+  if (
+    config.semanticDiff.enforcement === 'block' &&
+    semanticRan &&
+    semanticViolations.length > 0 &&
+    !inputs.semanticApproved
+  ) {
     failures.push(`${semanticViolations.length} assertion weakening violation(s) with enforcement 'block'`)
   }
 

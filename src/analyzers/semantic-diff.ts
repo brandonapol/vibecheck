@@ -1,10 +1,12 @@
 import {
   extractSetup,
   extractTests,
+  isAssertionStrengthened,
   type ExtractedAssertion,
   type ExtractedTest,
   type SetupStatement,
 } from './test-ast.js'
+export { isAssertionStrengthened } from './test-ast.js'
 import type { LanguageAdapter } from '../languages/types.js'
 
 export type WeakeningPattern =
@@ -216,6 +218,11 @@ function reportChangedAssertions(
   for (const original of unmatchedBefore) {
     if (original.tautological) continue
     if (!original.hasArguments && strengthOf(original.matcher) <= WEAK_THRESHOLD) continue
+    const strengthenedIndex = unmatchedAfter.findIndex(a => isAssertionStrengthened(original, a))
+    if (strengthenedIndex !== -1) {
+      unmatchedAfter.splice(strengthenedIndex, 1)
+      continue
+    }
     const sameMatcher = unmatchedAfter.findIndex(a => a.matcher === original.matcher)
     const partnerIndex = sameMatcher === -1 ? 0 : sameMatcher
     const partner = unmatchedAfter.splice(partnerIndex, 1)[0]

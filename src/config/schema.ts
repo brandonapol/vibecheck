@@ -50,6 +50,7 @@ const semanticDiffSchema = z
         'golden-updated',
       ]),
     enforcement: z.enum(['block', 'warn', 'comment']).default('block'),
+    approvalLabel: z.string().min(1).default('vibecheck:approved'),
   })
   .default({})
 
