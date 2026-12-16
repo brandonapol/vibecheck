@@ -12,9 +12,19 @@ export const typescriptAdapter: LanguageAdapter = {
   extractTests: async source => extractTests(source),
   extractSetup: async source => extractSetup(source),
   assertionStrength: typescriptAssertionStrength,
-  runMutation: options => runMutationAnalysis({
-    ...options.mutation,
-    include: options.include,
-    exclude: options.exclude,
-  }),
+  runMutation: options =>
+    runMutationAnalysis(
+      {
+        ...options.mutation,
+        include: options.include,
+        exclude: options.exclude,
+      },
+      process.cwd(),
+      {
+        baseRef: options.baseRef,
+        protectedBranch: options.protectedBranch,
+        testPatterns: options.testPatterns,
+        env: options.env,
+      },
+    ),
 }

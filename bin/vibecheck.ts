@@ -111,6 +111,12 @@ async function main() {
       console.log('Claude Code protected-test hook already configured')
     }
 
+    if (!result.strykerInstalled) {
+      console.warn(
+        'Warning: @stryker-mutator/core is not installed in package.json. Install it for TypeScript mutation testing:\n  npm install -D @stryker-mutator/core @stryker-mutator/vitest-runner',
+      )
+    }
+
     console.log('\nAdd this to your CLAUDE.md:\n')
     console.log(result.claudeSnippet)
     process.exit(0)

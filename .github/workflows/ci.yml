@@ -78,6 +78,31 @@ jobs:
       - name: Coverage
         run: npx vitest run --coverage
 
+  dogfood-mutation:
+    name: Dogfood Mutation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - name: Install the Stryker fixture
+        run: npm ci
+        working-directory: test/fixtures/stryker
+      - name: Provision project-local Stryker binary
+        run: |
+          ln -sfn ../../test/fixtures/stryker/node_modules/.bin/stryker node_modules/.bin/stryker
+          ln -sfn ../test/fixtures/stryker/node_modules/@stryker-mutator node_modules/@stryker-mutator
+      - run: npm run build
+      - name: Run diff-scoped dogfood mutation check
+        run: node dist/bin/vibecheck.js check --mutation --base origin/${{ github.base_ref || 'main' }}
+
   # Open-source ShiftLeft scan. The action passes --no-error, so findings
   # are reported and do not fail this job. It stays off the Dogfood job
   # because the image is large.
