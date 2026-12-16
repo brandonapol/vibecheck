@@ -142,7 +142,7 @@ const reporterSchema = z.enum(['console', 'github', 'gitlab'])
 
 const hooksSchema = z
   .object({
-    preCommit: z.boolean().default(true),
+    preCommit: z.union([z.boolean(), z.literal('agents')]).default(true),
     /** When true, the commit-msg hook tags the message `[vibecheck:phase1]` or `[vibecheck:phase2]`. */
     commitMsg: z.boolean().default(false),
   })

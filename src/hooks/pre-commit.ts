@@ -1,14 +1,16 @@
 import type { Config } from '../config/schema.js'
 import { detectAgent, type AgentIdentity } from '../core/detector.js'
-import { getProtectedPaths, getStagedFiles, matchesPatterns } from '../core/resolver.js'
+import { getStagedFiles, listFilesInBranch, matchesPatterns } from '../core/resolver.js'
 import { isSupplementalTest } from '../core/supplemental-tests.js'
 import { patternsForConfig } from '../core/test-patterns.js'
 import { validate } from '../core/validator.js'
 
-const CODE_FILE = /\.(ts|tsx|js|jsx)$/
-const OTHER_IMPL = /\.(go|dart)$/
-const CONFIG_FILE = /(^|\/)(vibecheck\.config\.(ts|js|mjs|cjs)|\.vibecheck\.config\.[^/]+)$/
-const NOT_IMPL = new Set(['tsup.config.ts', 'vitest.config.ts'])
+const CONFIG_FILE = /(^|\/)(vibecheck\.config\.([cm]?[jt]s)|\.vibecheck\.config\.[^/]+)$/i
+const DECLARATION_FILE = /\.d\.[cm]?ts$/i
+const DOT_SEGMENT = /(^|\/)\.[^/]+/
+const TOOL_CONFIG_FILE = /(^|\/)[^/]+\.(config|conf)\.[cm]?[jt]s$/i
+const POLYGLOT_IMPL_FILE =
+  /\.([cm]?[jt]sx?|go|dart|py|rs|kt|kts|swift|java|rb|php|cs|c|cc|cpp|cxx|h|hpp|scala|ex|exs|zig|lua)$/i
 
 export type StagedKinds = {
   tests: string[]
@@ -16,11 +18,17 @@ export type StagedKinds = {
   config: string[]
 }
 
-/** The shell hook's split, driven by `testPatterns` so Go and Dart tests count. */
-export function classifyStaged(files: string[], testPatterns: string[]): StagedKinds {
+/** The shell hook's split, driven by `testPatterns` (and optional `sourcePatterns`)
+ *  while excluding tool configs, declaration files, and dotfile paths. */
+export function classifyStaged(
+  files: string[],
+  testPatterns: string[],
+  sourcePatterns?: string[],
+): StagedKinds {
   const tests: string[] = []
   const impl: string[] = []
   const config: string[] = []
+  const hasCustomSources = Boolean(sourcePatterns && sourcePatterns.length > 0)
   for (const file of files) {
     if (!file) continue
     if (CONFIG_FILE.test(file)) {
@@ -31,8 +39,12 @@ export function classifyStaged(files: string[], testPatterns: string[]): StagedK
       tests.push(file)
       continue
     }
-    const base = file.split('/').pop() ?? file
-    if ((CODE_FILE.test(file) && !NOT_IMPL.has(base)) || OTHER_IMPL.test(file)) impl.push(file)
+    if (DECLARATION_FILE.test(file) || DOT_SEGMENT.test(file) || TOOL_CONFIG_FILE.test(file)) {
+      continue
+    }
+    if (hasCustomSources ? matchesPatterns(file, sourcePatterns!) : POLYGLOT_IMPL_FILE.test(file)) {
+      impl.push(file)
+    }
   }
   return { tests, impl, config }
 }
@@ -62,7 +74,7 @@ function identityLine(identity: AgentIdentity, signal: string | null, level: str
  * warn prints and allows it, off skips. CI is still the enforcement boundary.
  */
 export async function runPreCommit(config: Config, input: HookInput): Promise<HookResult> {
-  if (!config.hooks.preCommit) return { exitCode: 0, message: '' }
+  if (config.hooks.preCommit === false) return { exitCode: 0, message: '' }
 
   const { identity, matchedSignal } = detectAgent({
     commitMessage: input.commitMessage,
@@ -70,6 +82,9 @@ export async function runPreCommit(config: Config, input: HookInput): Promise<Ho
     env: input.env,
     envVars: config.agentEnvVars,
   })
+  if (config.hooks.preCommit === 'agents' && identity !== 'agent') {
+    return { exitCode: 0, message: '' }
+  }
   const level = identity === 'agent' ? config.enforcement.agents : config.enforcement.unknown
   if (level === 'off') return { exitCode: 0, message: '' }
 
@@ -144,7 +159,23 @@ export async function runPreCommit(config: Config, input: HookInput): Promise<Ho
 
 /** What `vibecheck check --hook` runs against the real git index. */
 export async function runInstalledHook(config: Config, env: Record<string, string | undefined> = process.env): Promise<HookResult> {
+  if (config.hooks.preCommit === false) return { exitCode: 0, message: '' }
+  if (config.hooks.preCommit === 'agents') {
+    const { identity } = detectAgent({
+      commitMessage: '',
+      trailers: config.agentTrailers,
+      env,
+      envVars: config.agentEnvVars,
+    })
+    if (identity !== 'agent') return { exitCode: 0, message: '' }
+  }
   const staged = await getStagedFiles({ noRenames: true })
-  const protectedPaths = await getProtectedPaths(staged, patternsForConfig(config), config.protectedBranch)
+  const patterns = patternsForConfig(config)
+  const stagedTests = staged.filter(file => matchesPatterns(file, patterns))
+  let protectedPaths: string[] = []
+  if (stagedTests.length > 0) {
+    const branchFiles = await listFilesInBranch(config.protectedBranch)
+    protectedPaths = stagedTests.filter(file => branchFiles.has(file))
+  }
   return runPreCommit(config, { staged, commitMessage: '', env, protectedPaths })
 }

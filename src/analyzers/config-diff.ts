@@ -62,12 +62,17 @@ export function detectConfigWeakening(
     })
   }
 
-  if (before.hooks.preCommit && !after.hooks.preCommit) {
+  const preCommitRank = (mode: Config['hooks']['preCommit']): number =>
+    mode === true ? 2 : mode === 'agents' ? 1 : 0
+  if (preCommitRank(after.hooks.preCommit) < preCommitRank(before.hooks.preCommit)) {
     violations.push({
       field: 'hooks.preCommit',
-      before: true,
-      after: false,
-      detail: 'Pre-commit hook was disabled',
+      before: before.hooks.preCommit,
+      after: after.hooks.preCommit,
+      detail:
+        after.hooks.preCommit === false
+          ? 'Pre-commit hook was disabled'
+          : `Pre-commit hook downgraded from '${String(before.hooks.preCommit)}' to '${String(after.hooks.preCommit)}'`,
     })
   }
 

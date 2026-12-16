@@ -1,7 +1,7 @@
 export { defineConfig, defaultConfig } from './config/schema.js'
 export type { Config } from './config/schema.js'
 export { loadConfig } from './config/loader.js'
-export { getProtectedPaths, getStagedFiles, matchesPatterns, fileExistsInBranch } from './core/resolver.js'
+export { getProtectedPaths, getStagedFiles, matchesPatterns, fileExistsInBranch, listFilesInBranch } from './core/resolver.js'
 export { calculateScore } from './core/score.js'
 export type { IntegrityScore, AnalyzerResults, Weights } from './core/score.js'
 export { extractScores, checkMutationThresholds, mergeMutationReports } from './analyzers/mutation.js'

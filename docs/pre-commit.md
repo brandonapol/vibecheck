@@ -43,16 +43,19 @@ Config changes alongside test files are allowed.
 
 | Pattern | Classification |
 |---------|---------------|
-| `*.test` / `*.spec` ending in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` | Test file |
+| `*.test` / `*.spec` ending in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` | Test file |
 | `__tests__/*` with those extensions | Test file |
-| `*_test.go`, `*_test.dart` | Test file |
-| A path matching an enabled language's `testPatterns` | Test file |
-| `vibecheck.config.*`, `.vibecheck.config.*` | Config file |
-| `*.ts`, `*.tsx`, `*.js`, `*.jsx` (not matching above) | Implementation file |
-| `*.go`, `*.dart` (not a test) | Implementation file |
+| `*_test.go`, `*_test.dart`, or a path matching an enabled language's `testPatterns` | Test file |
+| `vibecheck.config.{ts,mts,cts,js,mjs,cjs}`, `.vibecheck.config.*` | Config file |
+| Tool configs (`vite.config.ts`, `playwright.config.ts`, `eslint.config.mjs`, `*.conf.js`), `*.d.ts`, dotfiles, and dot-directories (`.github/**`) | Ignored — always allowed |
+| Application source files (`.ts`, `.mts`, `.tsx`, `.js`, `.mjs`, `.go`, `.dart`, `.py`, `.rs`, `.kt`, `.swift`, `.java`, etc.) | Implementation file |
 | Everything else (`.md`, `.json`, `.yml`, etc.) | Ignored — always allowed |
 
-The staged list uses `git diff --cached --name-only --no-renames`, so renaming a protected test still shows the old path. `status`, `protected`, `audit`, and this hook use the enabled languages' test patterns. With no `languages` entry, that is the top-level list.
+The staged list uses `git diff --cached --name-only --no-renames`, so renaming a protected test still shows the old path. Protected paths on the base branch are resolved in a single `git ls-tree` call. `status`, `protected`, `audit`, and this hook use the enabled languages' test patterns. With no `languages` entry, that is the top-level list.
+
+### Low-Friction Human Mode (`hooks.preCommit: 'agents'`)
+
+Set `hooks: { preCommit: 'agents' }` in `vibecheck.config.ts` to enforce two-phase commits and protected-test checks locally **only** when an agent signal is detected (`agentEnvVars` such as `CLAUDECODE=1`, or `agentTrailers`). Local commits with no agent signal pass through without requiring `--no-verify`, while CI (`vibecheck check --base origin/main`) remains the strict enforcement boundary for every PR.
 
 ## Installation
 

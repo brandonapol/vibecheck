@@ -25,7 +25,9 @@ export function gitPathAbsent(err: unknown): boolean {
 }
 
 function gitRefMissing(err: unknown): boolean {
-  return /invalid object name|bad revision|unknown revision|ambiguous argument/.test(gitText(err))
+  return /not a valid object name|invalid object name|bad revision|unknown revision|ambiguous argument/i.test(
+    gitText(err),
+  )
 }
 
 const warnedFallback = new Set<string>()
@@ -42,6 +44,44 @@ async function showFile(ref: string, file: string): Promise<boolean> {
       `Could not check whether '${file}' exists on '${ref}'. ` +
         `Treating a git failure as "unprotected" would skip enforcement. ${stderr}`,
     )
+  }
+}
+
+async function listFilesAtRef(ref: string, cwd?: string): Promise<Set<string>> {
+  try {
+    const { stdout } = await execa('git', ['ls-tree', '-r', '--name-only', ref], cwd ? { cwd } : undefined)
+    return new Set((stdout ?? '').split('\n').filter(Boolean))
+  } catch (err) {
+    if (gitRefMissing(err)) throw err
+    const stderr = (err as { stderr?: string }).stderr ?? (err as Error).message
+    throw new Error(
+      `Could not list files on '${ref}'. ` +
+        `Treating a git failure as "unprotected" would skip enforcement. ${stderr}`,
+    )
+  }
+}
+
+export async function listFilesInBranch(branch: string, cwd?: string): Promise<Set<string>> {
+  const remote = `origin/${branch}`
+  try {
+    return await listFilesAtRef(remote, cwd)
+  } catch (err) {
+    if (!gitRefMissing(err)) throw err
+    if (!warnedFallback.has(branch)) {
+      warnedFallback.add(branch)
+      console.warn(`vibecheck: '${remote}' is not available; using local '${branch}'.`)
+    }
+    try {
+      return await listFilesAtRef(branch, cwd)
+    } catch (localErr) {
+      if (gitRefMissing(localErr)) {
+        throw new Error(
+          `Protected branch '${branch}' was not found as '${remote}' or '${branch}'. ` +
+            `Fetch it (\`git fetch origin ${branch}\`) or every test file would look unprotected.`,
+        )
+      }
+      throw localErr
+    }
   }
 }
 
@@ -73,9 +113,15 @@ export async function getProtectedPaths(
   stagedFiles: string[],
   testPatterns: string[],
   protectedBranch: string,
+  cwd?: string,
 ): Promise<string[]> {
   const testFiles = stagedFiles.filter(f => matchesPatterns(f, testPatterns))
   if (testFiles.length === 0) return []
+
+  if (testFiles.length > 2) {
+    const branchFiles = await listFilesInBranch(protectedBranch, cwd)
+    return testFiles.filter(f => branchFiles.has(f))
+  }
 
   const results = await Promise.all(
     testFiles.map(async f => {
