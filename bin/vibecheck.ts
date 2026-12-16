@@ -73,6 +73,9 @@ async function main() {
 
     if (result.hiddenDirCreated) {
       console.log('Created .vibecheck-hidden/ directory')
+      console.log(
+        "  Note: .vibecheck-hidden/ is gitignored for CI-injected/mounted holdout artifacts and remains readable by local agents (use hiddenTests source: 'repo' for remote holdout isolation).",
+      )
     }
 
     if (result.ciCreated) {

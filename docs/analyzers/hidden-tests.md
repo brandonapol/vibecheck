@@ -26,7 +26,7 @@ hiddenTests: {
 }
 ```
 
-`vibecheck init` creates `.vibecheck-hidden/` and adds it to `.gitignore`, along with `.vibecheck-cache/`. The directory is yours to fill. If it is gitignored, the agent that only sees the checkout does not see the tests; CI has to be given the files some other way (a private repo is the usual way).
+`vibecheck init` creates `.vibecheck-hidden/` and adds it to `.gitignore`, along with `.vibecheck-cache/`. Files placed in `.vibecheck-hidden/` on a developer laptop remain readable by local agents with filesystem or shell access, and a fresh CI checkout will not include gitignored directories unless your CI pipeline injects or mounts the holdout files (for example via a CI artifact, file variable, or secret archive). To keep holdout tests out of local workspaces altogether, use `source: 'repo'` in CI.
 
 A pass rate under `threshold` fails the check when `enforcement` is `block`, even if the composite score is still above its own threshold. `warn` records the rate and does not fail on it.
 
@@ -43,7 +43,7 @@ hiddenTests: {
 
 vibecheck clones that branch with `git clone --depth 1` into `.vibecheck-cache/hidden-tests`, runs the suite, and deletes the clone. The clone is inside the project so Node can resolve `node_modules` and relative imports. From a test file in that directory, `../../src/add.ts` is the project's `src/add.ts`.
 
-The deploy key is `VIBECHECK_HIDDEN_TESTS_KEY`: a path to a private key, or the key text itself (`-----BEGIN ...`). The text is written to a file mode `0600` and deleted with the clone. It is not printed. The reusable workflow writes the `hidden-tests-deploy-key` secret to that variable before `vibecheck check`.
+The deploy key is `VIBECHECK_HIDDEN_TESTS_KEY`: a path to a private key, or the key text itself (`-----BEGIN ...`). Temporary deploy key files are deleted immediately after `git clone` completes (before Vitest executes code under test), and `VIBECHECK_*`, `HIDDEN_KEY`, and `GIT_SSH_COMMAND` environment variables are scrubbed from the Vitest child process. The reusable workflow writes the `hidden-tests-deploy-key` secret to that variable before `vibecheck check`.
 
 Changing the URL, the branch, the directory, or the source, lowering `threshold`, switching enforcement to `warn`, or disabling hidden tests is config weakening. Enabling them is not.
 

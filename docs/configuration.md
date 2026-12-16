@@ -114,6 +114,8 @@ Holdout tests the agent is not supposed to read. Off unless `enabled` is true. S
     }
     ```
 
+    Because `.vibecheck-hidden/` is gitignored by default, `source: 'directory'` is intended for CI pipelines that inject or mount holdout files (via a CI artifact, file variable, or secret archive) prior to running `vibecheck check`. Files stored locally in `.vibecheck-hidden/` are readable by local agents with filesystem access; prefer `source: 'repo'` for remote CI holdout isolation.
+
 === "Private repo"
 
     ```typescript
