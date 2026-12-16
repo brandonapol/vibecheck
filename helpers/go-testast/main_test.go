@@ -368,3 +368,42 @@ func TestNe(t *testing.T) {
 		t.Fatalf("matchers = %s, want %s", got, want)
 	}
 }
+
+func TestSameFileHelperInlinesAssertions(t *testing.T) {
+	result := mustExtract(t, `package x
+import "testing"
+func assertEqual(tb testing.TB, got, want int) {
+	tb.Helper()
+	if got != want {
+		tb.Fatalf("got %d, want %d", got, want)
+	}
+}
+func noopHelper(t *testing.T, v int) {
+	_ = v
+}
+func ping(t *testing.T, n int) {
+	if n > 0 {
+		pong(t, n-1)
+	}
+}
+func pong(t *testing.T, n int) {
+	if n > 0 {
+		ping(t, n-1)
+	}
+}
+func TestReal(t *testing.T) {
+	assertEqual(t, 3, 3)
+}
+func TestNoop(t *testing.T) {
+	noopHelper(t, 3)
+	ping(t, 2)
+}
+`)
+	if got := strings.Join(matchers(findTest(t, result, "TestReal")), ","); got != "equal" {
+		t.Fatalf("TestReal matchers = %q, want equal", got)
+	}
+	if got := len(findTest(t, result, "TestNoop").Assertions); got != 0 {
+		t.Fatalf("TestNoop assertions = %d, want 0", got)
+	}
+}
+
