@@ -1,9 +1,15 @@
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
 import { configSchema, defaultConfig, type Config } from './schema.js'
 
 const CONFIG_FILENAME = 'vibecheck.config.ts'
+
+export function resolveJitiUrl(): string {
+  return pathToFileURL(createRequire(import.meta.url).resolve('jiti')).href
+}
 
 function configExport(mod: unknown): unknown {
   if (mod !== null && typeof mod === 'object' && 'default' in mod) {
