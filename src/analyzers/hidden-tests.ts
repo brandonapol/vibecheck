@@ -113,14 +113,27 @@ export async function runHiddenTests(
     if (config.hiddenTests.source === 'repo') {
       keyPath = await writeDeployKey(env.VIBECHECK_HIDDEN_TESTS_KEY, cache)
       await rm(testsDir, { recursive: true, force: true })
-      await cloneRepo(config.hiddenTests.url, config.hiddenTests.branch, testsDir, env, keyPath)
+      try {
+        await cloneRepo(config.hiddenTests.url, config.hiddenTests.branch, testsDir, env, keyPath)
+      } finally {
+        if (keyPath && (keyPath.owned || Boolean(env.CI))) {
+          await rm(keyPath.path, { force: true })
+          keyPath = undefined
+        }
+      }
     }
     if (!existsSync(testsDir)) {
       throw new Error(
         `Hidden tests directory does not exist: ${testsDir}. ` +
           (config.hiddenTests.source === 'directory'
-            ? 'Create it, or disable hiddenTests.'
+            ? "Create or CI-inject it, use source: 'repo', or disable hiddenTests."
             : 'The clone did not produce a directory.'),
+      )
+    }
+    if (config.hiddenTests.source === 'directory' && !env.CI) {
+      console.warn(
+        `vibecheck: hiddenTests directory '${config.hiddenTests.path}' is locally readable by coding agents; ` +
+          "directory mode is intended for CI-injected or mounted artifacts (use source: 'repo' for remote holdout isolation).",
       )
     }
     await writeFile(configFile, vitestConfigSource(cwd, testsDir))
@@ -147,7 +160,6 @@ export async function runHiddenTests(
     await rm(configFile, { force: true })
     await rm(reportFile, { force: true })
     if (config.hiddenTests.source === 'repo') await rm(testsDir, { recursive: true, force: true })
-    if (keyPath?.owned) await rm(keyPath.path, { force: true })
   }
 }
 
@@ -217,6 +229,8 @@ function vitestEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue
     if (key === 'VITEST' || key.startsWith('VITEST_')) continue
+    if (key === 'VIBECHECK' || key.startsWith('VIBECHECK_')) continue
+    if (key === 'HIDDEN_KEY' || key === 'GIT_SSH_COMMAND') continue
     env[key] = value
   }
   return env
