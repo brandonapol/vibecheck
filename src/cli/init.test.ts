@@ -154,5 +154,17 @@ describe('scaffoldProject', () => {
     expect(again.claudeHook).toEqual({ action: 'unchanged' })
     expect(readFileSync(settingsPath, 'utf-8')).toContain('vibecheck-protected.sh')
   })
+
+  it('scaffolds a GitHub Actions workflow with pull_request trigger and safe --base defaults', async () => {
+    mkdirSync(join(tmpDir, '.github', 'workflows'), { recursive: true })
+    await scaffoldProject(tmpDir)
+    const workflow = readFileSync(join(tmpDir, '.github', 'workflows', 'vibecheck.yml'), 'utf-8')
+    expect(workflow).toMatch(/\non:\s*\n(?:[ \t]+#[^\n]*\n)*[ \t]+pull_request:/)
+    expect(workflow).toContain('workflow_call:')
+    expect(workflow).toContain('fetch-depth: 0')
+    expect(workflow).toContain("inputs.node-version || '20'")
+    expect(workflow).toContain('inputs.threshold || 80')
+    expect(workflow).toContain("origin/${{ github.base_ref || inputs.protected-branch || 'main' }}")
+  })
 })
 

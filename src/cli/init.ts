@@ -263,7 +263,7 @@ jobs:
             printf '%s\\n' "$HIDDEN_KEY" > "$RUNNER_TEMP/vibecheck-hidden-key"
             echo "VIBECHECK_HIDDEN_TESTS_KEY=$RUNNER_TEMP/vibecheck-hidden-key" >> "$GITHUB_ENV"
           fi
-      - run: npx vibecheck check
+      - run: npx vibecheck check --threshold 80 --base origin/\${{ github.base_ref || 'main' }}
 `
 }
 
