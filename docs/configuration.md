@@ -171,17 +171,17 @@ A language with no registered adapter is an error, not a skipped language. So is
 
 ```typescript
 hooks: {
-  preCommit: true,   // the local two-phase and protected-test guard
+  preCommit: true,   // true | 'agents' | false — the local two-phase and protected-test guard
   commitMsg: false,  // tag commits [vibecheck:phase1] or [vibecheck:phase2]
 },
 ```
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `preCommit` | `boolean` | `true` | When false, `vibecheck check --hook` exits 0 without enforcing |
+| `preCommit` | `boolean \| 'agents'` | `true` | `true` enforces for all commits; `'agents'` enforces locally only when an agent signal (`agentEnvVars` / `agentTrailers`) is present while letting local human commits through; `false` disables the local hook |
 | `commitMsg` | `boolean` | `false` | When true, the commit-msg hook appends a phase tag. Tests only are `phase1`. Implementation only is `phase2`. A mix, or a commit with neither, is not tagged |
 
-`vibecheck init` installs both hook files. The commit-msg hook does nothing until `commitMsg` is true, so installing it is safe. See [Pre-commit Hook](pre-commit.md).
+`vibecheck init` installs both hook files. Downgrading `hooks.preCommit` (`true` → `'agents'` → `false`) on a PR branch is caught as config weakening in CI. The commit-msg hook does nothing until `commitMsg` is true, so installing it is safe. See [Pre-commit Hook](pre-commit.md).
 
 ## Protected Tests
 

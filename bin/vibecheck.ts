@@ -28,7 +28,7 @@ import { runCommitMsgHook } from '../src/hooks/commit-msg.js'
 import { auditRange, findAuditHits, formatAudit, loadAuditCommits } from '../src/cli/audit.js'
 import { collectStatus, formatStatus } from '../src/cli/status.js'
 import { protectedMessage, protectionFor } from '../src/cli/protected.js'
-import { fileExistsInBranch } from '../src/core/resolver.js'
+import { fileExistsInBranch, listFilesInBranch } from '../src/core/resolver.js'
 import { patternsForConfig } from '../src/core/test-patterns.js'
 import { githubAnnotationLines } from '../src/reporters/github.js'
 import { execa } from 'execa'
@@ -120,7 +120,9 @@ async function main() {
     const config = await loadConfig()
     const { stdout } = await execa('git', ['ls-files', '-c', '-o', '--exclude-standard'])
     const files = stdout.split('\n').filter(Boolean)
-    const status = await collectStatus(files, patternsForConfig(config), file => fileExistsInBranch(file, config.protectedBranch))
+    const patterns = patternsForConfig(config)
+    const branchFiles = await listFilesInBranch(config.protectedBranch)
+    const status = await collectStatus(files, patterns, async file => branchFiles.has(file))
     console.log(formatStatus(status))
     process.exit(0)
   }

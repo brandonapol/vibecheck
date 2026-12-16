@@ -69,15 +69,28 @@ const SUPPLEMENTAL_BY_LANGUAGE: Record<string, string[]> = {
   dart: DART_SUPPLEMENTAL_GLOBS,
 }
 
+const BUILTIN_EXTENSION_BY_LANGUAGE: Record<string, RegExp> = {
+  typescript: /\.[cm]?[jt]sx?$/i,
+  go: /\.go$/i,
+  dart: /\.dart$/i,
+}
+
+function canParseExtension(languageId: string, path: string): boolean {
+  const ext = BUILTIN_EXTENSION_BY_LANGUAGE[languageId]
+  return ext ? ext.test(path) : true
+}
+
 /** The first enabled language whose test patterns match `file`.
  *  JavaScript and JSX tests are also claimed by TypeScript, and Go and Dart
  *  tests by those languages, even when the configured globs omit them. */
 export function languageForFile(file: string, languages: ResolvedLanguage[]): ResolvedLanguage | null {
   const path = file.replace(/\\/g, '/')
-  const direct = languages.find(l => l.enabled && micromatch.isMatch(path, l.testPatterns))
+  const direct = languages.find(
+    l => l.enabled && canParseExtension(l.id, path) && micromatch.isMatch(path, l.testPatterns),
+  )
   if (direct) return direct
   return languages.find(l => {
     const extra = SUPPLEMENTAL_BY_LANGUAGE[l.id]
-    return l.enabled && extra !== undefined && micromatch.isMatch(path, extra)
+    return l.enabled && canParseExtension(l.id, path) && extra !== undefined && micromatch.isMatch(path, extra)
   }) ?? null
 }
