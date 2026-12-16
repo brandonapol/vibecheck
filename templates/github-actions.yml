@@ -1,6 +1,7 @@
 name: Vibecheck Test Integrity
 
 on:
+  pull_request:
   workflow_call:
     inputs:
       protected-branch:
@@ -34,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || '20' }}
           cache: 'npm'
 
       - run: npm ci
@@ -51,4 +52,4 @@ jobs:
 
       - name: Run vibecheck
         # The config is read from the base branch, never from the PR under review.
-        run: npx vibecheck check --threshold ${{ inputs.threshold }} --base origin/${{ github.base_ref || inputs.protected-branch }}
+        run: npx vibecheck check --threshold ${{ inputs.threshold || 80 }} --base origin/${{ github.base_ref || inputs.protected-branch || 'main' }}

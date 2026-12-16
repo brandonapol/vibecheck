@@ -93,6 +93,7 @@ vibecheck ships a reusable workflow template. After running `vibecheck init` in 
 name: Vibecheck Test Integrity
 
 on:
+  pull_request:
   workflow_call:
     inputs:
       threshold:
@@ -111,7 +112,7 @@ jobs:
           node-version: '20'
           cache: 'npm'
       - run: npm ci
-      - run: npx vibecheck check --threshold ${{ inputs.threshold }} --base origin/${{ github.base_ref || 'main' }}
+      - run: npx vibecheck check --threshold ${{ inputs.threshold || 80 }} --base origin/${{ github.base_ref || 'main' }}
 ```
 
 ### GitLab CI
